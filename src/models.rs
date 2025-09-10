@@ -156,7 +156,7 @@ impl ClientData {
     }
 
     pub fn total(&self) -> Decimal {
-        self.available.saturating_add(self.held)
+        self.available.saturating_add(self.held).round_dp(4)
     }
 }
 
