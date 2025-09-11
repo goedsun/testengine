@@ -24,6 +24,8 @@ Gemini is used to create test plans (failed to save them to markdown file, since
   - `empty.csv` contains no records.
 
 # Notes
+Output are not sorted by `client_id`, i think it's ok since in real work, the id is usually random Uuid. Sorting requires performance trade off. 
+
 The code avoids `unwarp()` and if really necessary, it uses `expect()` or `unreachable!()`when it's 100% safe.
 Two type of errors exist:
 - Input validation error
