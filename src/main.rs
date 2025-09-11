@@ -12,7 +12,7 @@ use crate::engine::Engine;
 
 fn parse_csv_file_name(s: &str) -> Result<PathBuf> {
     let path = PathBuf::from(s);
-    if !path.extension().is_some_and(|ext| ext == "csv") {
+    if path.extension().is_none_or(|ext| ext != "csv") {
         bail!("invalid input argument, expect a valid csv file!");
     }
     Ok(path)
@@ -26,13 +26,15 @@ struct InputArgument {
 }
 
 fn main() -> Result<()> {
-    env_logger::init();
+    // below logging is disabled to avoid polluting the output in case
+    // RUST_LOG is set in the testing environment.
+    // env_logger::init();
 
     let args = InputArgument::parse();
     let mut engine = Engine::new();
 
     // Create a builder with flexible columns
-    // This is set to support record without amount (e.g. dispute)
+    // Flexible is set to support record without amount (e.g. dispute)
     let mut rdr = ReaderBuilder::new()
         .flexible(true)
         .trim(csv::Trim::All)
@@ -41,7 +43,7 @@ fn main() -> Result<()> {
     for row in rdr.deserialize::<TransactionRecord>() {
         match row {
             Ok(row_value) => {
-                let row_str = format!("{:?}", row_value);
+                let row_str = format!("{row_value:?}");
                 if let Err(e) = engine.process(row_value) {
                     // we could define different error codes instead of using anyhow to support
                     // better error or warn levels based on the error we get.

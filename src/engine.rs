@@ -2,7 +2,7 @@ use crate::models::{ClientData, ClientId, DepositStatus, TransactionRecord, TxId
 use anyhow::{anyhow, bail, Error, Result};
 use log::{debug, error};
 use rust_decimal::Decimal;
-use std::collections::HashMap;
+use std::{collections::HashMap, io};
 
 fn error_client_not_exist(id: ClientId) -> Error {
     anyhow!("client {id} does not exist")
@@ -23,21 +23,22 @@ fn forbidden_when_locked(client_data: &ClientData) -> Result<()> {
     Ok(())
 }
 
+/// Engine stores client data and transaction records separately.
 pub struct Engine {
     client_data: HashMap<ClientId, ClientData>,
-    deposit: HashMap<TxId, UserTxRecord>,
+    tx_records: HashMap<TxId, UserTxRecord>,
 }
 
 impl Engine {
-    const OUTPUT_PATH: &'static str = "accounts.csv";
-
+    /// Create a new engine instance.
     pub fn new() -> Engine {
         Engine {
             client_data: HashMap::new(),
-            deposit: HashMap::new(),
+            tx_records: HashMap::new(),
         }
     }
 
+    /// Process a transaction record and return the result.
     pub fn process(&mut self, tx: TransactionRecord) -> Result<()> {
         match tx {
             TransactionRecord::Deposit { tx, client, amount } => self.deposit(tx, client, amount),
@@ -51,7 +52,7 @@ impl Engine {
     }
 
     pub fn write_output(&self) -> Result<()> {
-        let mut csv_writer = csv::Writer::from_path(Self::OUTPUT_PATH)?;
+        let mut csv_writer = csv::Writer::from_writer(io::stdout());
 
         for (_, v) in self.client_data.iter() {
             csv_writer.serialize(v)?;
@@ -63,7 +64,7 @@ impl Engine {
     }
 
     fn ensure_unique_tx_id(&self, id: TxId) -> Result<()> {
-        if self.deposit.contains_key(&id) {
+        if self.tx_records.contains_key(&id) {
             bail!("invalid request: duplicate transaction id");
         }
         Ok(())
@@ -80,7 +81,7 @@ impl Engine {
             amount,
             status,
         } = self
-            .deposit
+            .tx_records
             .get_mut(&tx_id)
             .ok_or(error_tx_not_exist(tx_id))?
         else {
@@ -123,11 +124,10 @@ impl Engine {
             status: DepositStatus::Normal,
         };
 
-        self.deposit.insert(tx_id, record);
+        self.tx_records.insert(tx_id, record);
         // assumption: here I assume the number won't be super large, it won't happen in practice!
         client_data.available = client_data.available.saturating_add(amount);
 
-        debug!("client {client_id} now has data {:?}", client_data);
         Ok(())
     }
 
@@ -147,9 +147,8 @@ impl Engine {
 
         // below operation should result in a non-negative number due to the above check
         client_data.available = client_data.available.saturating_sub(amount);
-        self.deposit.insert(tx_id, UserTxRecord::Withdrawal);
+        self.tx_records.insert(tx_id, UserTxRecord::Withdrawal);
 
-        debug!("client {client_id} now has data {:?}", client_data);
         Ok(())
     }
 
@@ -166,7 +165,6 @@ impl Engine {
         client_data.available = client_data.available.saturating_sub(amount);
         client_data.held = client_data.held.saturating_add(amount);
 
-        debug!("client {client_id} now has data {:?}", client_data);
         Ok(())
     }
 
@@ -180,6 +178,7 @@ impl Engine {
 
         if client_data.held < amount {
             // should never happen in theory
+            // I think if this happens, manual intervention is required
             error!("held is smaller than required amount for {client_id}");
             bail!("critical error: held does not have enough amount")
         }
@@ -188,7 +187,6 @@ impl Engine {
         client_data.available = client_data.available.saturating_add(amount);
         client_data.held = client_data.held.saturating_sub(amount);
 
-        debug!("client {client_id} now has data {:?}", client_data);
         Ok(())
     }
 
@@ -202,6 +200,7 @@ impl Engine {
 
         if client_data.held < amount {
             // should never happen in theory
+            // I think if this happens, manual intervention is required
             error!("held is smaller than required amount for {client_id}");
             bail!("critical error: held does not have enough amount")
         }

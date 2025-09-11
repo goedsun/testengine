@@ -8,6 +8,17 @@ use transaction_record_csv::{TransactionRecordFromCsv, TransactionType};
 pub type ClientId = u16;
 pub type TxId = u32;
 
+/// Represents a transaction record.
+///
+/// Different types of transactions with corresponding fields supported
+/// for each transaction type are defined here. In this case, all the type
+/// check are done at the application interface level. The application
+/// can focus more on the business logic.
+///
+/// However, custom deserializer is required to handle the enum tag, because
+/// the serde & csv crates does not support tagged enum deserialization for
+/// csv records.
+///
 #[derive(Debug)]
 pub enum TransactionRecord {
     Deposit {
@@ -120,15 +131,26 @@ mod transaction_record_csv {
     }
 }
 
+/// User transaction record. This is stored as history.
 pub enum UserTxRecord {
+    /// Deposit record.
+    /// A deposit has different statuses: normal, disputed, or chargedback.
+    ///   dispute -> deposit will move to disputed status, amount is in held
+    ///   resolve -> deposit will move to normal status, amount is in available
+    ///   chargeback -> deposit will move to chargedback status, amount will be returned to external account
     Deposit {
         client_id: ClientId,
         amount: Decimal,
         status: DepositStatus,
     },
+    /// Withdrawal record
+    /// No meaningful data is stored here since it's not used. In the assignment, it's not necessary to store
+    /// withdrawal at all. The reason to add it here is to maintain consistency with deposit and also make it
+    /// easier to get the transaction id.
     Withdrawal,
 }
 
+/// Status of a deposit.
 #[derive(Eq, PartialEq, Debug)]
 pub enum DepositStatus {
     Normal,
@@ -136,11 +158,11 @@ pub enum DepositStatus {
     Chargeback,
 }
 
+/// Client data stored in the application.
 #[derive(Debug)]
 pub struct ClientData {
     pub id: ClientId,
     pub available: Decimal,
-    // can be computed on the fly
     pub held: Decimal,
     pub is_locked: bool,
 }
@@ -156,7 +178,7 @@ impl ClientData {
     }
 
     pub fn total(&self) -> Decimal {
-        self.available.saturating_add(self.held).round_dp(4)
+        self.available.saturating_add(self.held)
     }
 }
 
@@ -165,8 +187,7 @@ impl Serialize for ClientData {
     where
         S: Serializer,
     {
-        // 3 is the number of fields in the struct.
-        let mut state = serializer.serialize_struct("ClientData", 3)?;
+        let mut state = serializer.serialize_struct("ClientData", 4)?;
         state.serialize_field("client", &self.id)?;
         state.serialize_field("available", &self.available)?;
         state.serialize_field("held", &self.held)?;
