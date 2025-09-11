@@ -6,6 +6,9 @@ This is a toy project to simulate a financial engine. It reads transactions from
 cargo run -- <input_file>.csv > accounts.csv
 ```
 
+# AI Usage
+AI is used to create test plans (failed to save them to markdown file, since the quota is used up before doing that.) and generating unit tests.
+
 # test files
 Files in `test_files` are used for testing during development. I assume the csv file always comes with right header and the deserializer is depending on that.
 - `testdata.csv` contains records with mix of valid and invalid data which convers the different cases can happen.
