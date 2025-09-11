@@ -6,20 +6,22 @@ This is a toy project to simulate a financial engine. It reads transactions from
 cargo run -- <input_file>.csv > accounts.csv
 ```
 
-# AI Usage
-AI is used to create test plans (failed to save them to markdown file, since the quota is used up before doing that.) and generating unit tests.
-
-# test files
-Files in `test_files` are used for testing during development. I assume the csv file always comes with right header and the deserializer is depending on that.
-- `testdata.csv` contains records with mix of valid and invalid data which convers the different cases can happen.
-- `empty.csv` contains no records.
-
 # Assumptions in the implementation
+- Transaction from the file happens chronologically.
 - Same transaction id may exist. This assumption is made just to make the code robust. It introduces some extra memory usage in the code. Check ["Reduce the memory usage"](#Reduce-the-memory-usage) for more details.
 - If account is locked:
   - deposit and withdrawal are not allowed.
   - Dispute, resolve and chargeback are allowed. We do this to keep the right status of the account. Also, dispute from and refund to the bank may happen since part of the amount may belong to other people.
 - Extream amount should not happen. I am not doing extream amount validation for the appliaction, but in production, we should do it for safety and robustness.
+
+# AI Usage
+Gemini is used to create test plans (failed to save them to markdown file, since the quota is used up before doing that.) and generating unit tests.
+
+# Methods to ensure correctness
+- Reviewed test plan and tests covers different use cases and possible failures
+- Manual testing. Files in `test_files` are used for testing during development. I assume the csv file always comes with right header and the deserializer is depending on that.
+  - `testdata.csv` contains records with mix of valid and invalid data which convers the different cases can happen.
+  - `empty.csv` contains no records.
 
 # Notes
 The code avoids `unwarp()` and if really necessary, it uses `expect()` or `unreachable!()`when it's 100% safe.
