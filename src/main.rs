@@ -12,10 +12,11 @@ use crate::engine::Engine;
 
 fn parse_csv_file_name(s: &str) -> Result<PathBuf> {
     let path = PathBuf::from(s);
-    if path.extension().is_none_or(|ext| ext != "csv") {
-        bail!("invalid input argument, expect a valid csv file!");
+
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("csv") => Ok(path),
+        _ => bail!("invalid input argument, expected a valid .csv file"),
     }
-    Ok(path)
 }
 
 #[derive(Parser, Debug)]
