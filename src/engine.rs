@@ -212,3 +212,784 @@ impl Engine {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    #[test]
+    fn test_deposit_and_withdrawal() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id1 = 1;
+        let tx_id2 = 2;
+
+        // Test deposit
+        let deposit_amount = dec!(100.0);
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id1,
+                client: client_id,
+                amount: deposit_amount,
+            })
+            .unwrap();
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert_eq!(client_data.available, deposit_amount);
+        assert_eq!(client_data.total(), deposit_amount);
+
+        // Test withdrawal
+        let withdrawal_amount = dec!(50.0);
+        engine
+            .process(TransactionRecord::Withdrawal {
+                tx: tx_id2,
+                client: client_id,
+                amount: withdrawal_amount,
+            })
+            .unwrap();
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert_eq!(client_data.available, deposit_amount - withdrawal_amount);
+        assert_eq!(client_data.total(), deposit_amount - withdrawal_amount);
+    }
+
+    #[test]
+    fn test_dispute_and_resolve() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id1 = 1;
+
+        // Deposit first
+        let deposit_amount = dec!(100.0);
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id1,
+                client: client_id,
+                amount: deposit_amount,
+            })
+            .unwrap();
+
+        // Test dispute
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id1,
+                client: client_id,
+            })
+            .unwrap();
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert_eq!(client_data.available, dec!(0));
+        assert_eq!(client_data.held, deposit_amount);
+        assert_eq!(client_data.total(), deposit_amount);
+
+        // Test resolve
+        engine
+            .process(TransactionRecord::Resolve {
+                tx: tx_id1,
+                client: client_id,
+            })
+            .unwrap();
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert_eq!(client_data.available, deposit_amount);
+        assert_eq!(client_data.held, dec!(0));
+        assert_eq!(client_data.total(), deposit_amount);
+    }
+
+    #[test]
+    fn test_chargeback() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id1 = 1;
+
+        // Deposit first
+        let deposit_amount = dec!(100.0);
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id1,
+                client: client_id,
+                amount: deposit_amount,
+            })
+            .unwrap();
+
+        // Dispute
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id1,
+                client: client_id,
+            })
+            .unwrap();
+
+        // Test chargeback
+        engine
+            .process(TransactionRecord::Chargeback {
+                tx: tx_id1,
+                client: client_id,
+            })
+            .unwrap();
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert_eq!(client_data.available, dec!(0));
+        assert_eq!(client_data.held, dec!(0));
+        assert_eq!(client_data.total(), dec!(0));
+        assert!(client_data.is_locked);
+    }
+
+    #[test]
+    fn test_insufficient_funds_withdrawal() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id1 = 1;
+
+        let deposit_amount = dec!(100.0);
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id1,
+                client: client_id,
+                amount: deposit_amount,
+            })
+            .unwrap();
+
+        let withdrawal_amount = dec!(200.0);
+        let result = engine.process(TransactionRecord::Withdrawal {
+            tx: 2,
+            client: client_id,
+            amount: withdrawal_amount,
+        });
+        assert_eq!(result.unwrap_err().to_string(), "insufficient balance");
+    }
+
+    #[test]
+    fn test_dispute_non_existent_tx() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id = 1;
+
+        let result = engine.process(TransactionRecord::Dispute {
+            tx: tx_id,
+            client: client_id,
+        });
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("transaction {tx_id} does not exist")
+        );
+    }
+
+    #[test]
+    fn test_resolve_non_existent_tx() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id = 1;
+
+        let result = engine.process(TransactionRecord::Resolve {
+            tx: tx_id,
+            client: client_id,
+        });
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("transaction {tx_id} does not exist")
+        );
+    }
+
+    #[test]
+    fn test_chargeback_non_existent_tx() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id = 1;
+
+        let result = engine.process(TransactionRecord::Chargeback {
+            tx: tx_id,
+            client: client_id,
+        });
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("transaction {tx_id} does not exist")
+        );
+    }
+
+    #[test]
+    fn test_locked_account_operation() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id1 = 1;
+
+        // Deposit and chargeback to lock the account
+        let deposit_amount = dec!(100.0);
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id1,
+                client: client_id,
+                amount: deposit_amount,
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id1,
+                client: client_id,
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Chargeback {
+                tx: tx_id1,
+                client: client_id,
+            })
+            .unwrap();
+
+        // Try to deposit again
+        let result = engine.process(TransactionRecord::Deposit {
+            tx: 2,
+            client: client_id,
+            amount: dec!(50.0),
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            " operation is not allowed for locked account, `client_id` is 1"
+        );
+
+        // Try to withdraw from the locked account
+        let result = engine.process(TransactionRecord::Withdrawal {
+            tx: 3,
+            client: client_id,
+            amount: dec!(10.0),
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            " operation is not allowed for locked account, `client_id` is 1"
+        );
+    }
+
+    #[test]
+    fn test_multiple_deposits() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+
+        // First deposit
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: 1,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert_eq!(client_data.available, dec!(100.0));
+        assert_eq!(client_data.total(), dec!(100.0));
+
+        // Second deposit
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: 2,
+                client: client_id,
+                amount: dec!(50.0),
+            })
+            .unwrap();
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert_eq!(client_data.available, dec!(150.0));
+        assert_eq!(client_data.total(), dec!(150.0));
+    }
+
+    #[test]
+    fn test_dispute_withdrawal() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: 1,
+                client: client_id,
+                amount: dec!(200.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Withdrawal {
+                tx: 2,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Dispute {
+            tx: 2,
+            client: client_id,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "transaction 2 is withdrawal, operation not allowed"
+        );
+    }
+
+    #[test]
+    fn test_dispute_already_disputed_tx() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id,
+                client: client_id,
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Dispute {
+            tx: tx_id,
+            client: client_id,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "invalid deposit status, current status is Disputed"
+        );
+    }
+
+    #[test]
+    fn test_dispute_by_non_owner() {
+        let mut engine = Engine::new();
+        let client_id_1 = 1;
+        let client_id_2 = 2;
+        let tx_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id,
+                client: client_id_1,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Dispute {
+            tx: tx_id,
+            client: client_id_2,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "invalid request: client 2 is not owner of transaction 1"
+        );
+    }
+
+    #[test]
+    fn test_dispute_on_locked_account() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id_1 = 1;
+        let tx_id_2 = 2;
+
+        // Deposit two transactions
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id_1,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id_2,
+                client: client_id,
+                amount: dec!(50.0),
+            })
+            .unwrap();
+
+        // Lock the account using the first transaction
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id_1,
+                client: client_id,
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Chargeback {
+                tx: tx_id_1,
+                client: client_id,
+            })
+            .unwrap();
+
+        // Dispute the second transaction on the now-locked account
+        let result = engine.process(TransactionRecord::Dispute {
+            tx: tx_id_2,
+            client: client_id,
+        });
+        assert!(result.is_ok());
+
+        // Verify the state
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert!(client_data.is_locked);
+        assert_eq!(client_data.available, dec!(0));
+        assert_eq!(client_data.held, dec!(50.0));
+    }
+
+    #[test]
+    fn test_resolve_charged_back_tx() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id,
+                client: client_id,
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Chargeback {
+                tx: tx_id,
+                client: client_id,
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Resolve {
+            tx: tx_id,
+            client: client_id,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "invalid deposit status, current status is Chargeback"
+        );
+    }
+
+    #[test]
+    fn test_resolve_withdrawal() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: 1,
+                client: client_id,
+                amount: dec!(200.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Withdrawal {
+                tx: 2,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Resolve {
+            tx: 2,
+            client: client_id,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "transaction 2 is withdrawal, operation not allowed"
+        );
+    }
+
+    #[test]
+    fn test_resolve_by_non_owner() {
+        let mut engine = Engine::new();
+        let client_id_1 = 1;
+        let client_id_2 = 2;
+        let tx_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id,
+                client: client_id_1,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id,
+                client: client_id_1,
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Resolve {
+            tx: tx_id,
+            client: client_id_2,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "invalid request: client 2 is not owner of transaction 1"
+        );
+    }
+
+    #[test]
+    fn test_resolve_non_disputed_tx() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Resolve {
+            tx: tx_id,
+            client: client_id,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "invalid deposit status, current status is Normal"
+        );
+    }
+
+    #[test]
+    fn test_resolve_on_locked_account() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id_1 = 1;
+        let tx_id_2 = 2;
+
+        // Deposit two transactions
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id_1,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id_2,
+                client: client_id,
+                amount: dec!(50.0),
+            })
+            .unwrap();
+
+        // Dispute both transactions
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id_1,
+                client: client_id,
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id_2,
+                client: client_id,
+            })
+            .unwrap();
+
+        // Lock the account using the first transaction
+        engine
+            .process(TransactionRecord::Chargeback {
+                tx: tx_id_1,
+                client: client_id,
+            })
+            .unwrap();
+
+        // Resolve the second transaction on the now-locked account
+        let result = engine.process(TransactionRecord::Resolve {
+            tx: tx_id_2,
+            client: client_id,
+        });
+        assert!(result.is_ok());
+
+        // Verify the state
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert!(client_data.is_locked);
+        assert_eq!(client_data.available, dec!(50.0));
+        assert_eq!(client_data.held, dec!(0));
+    }
+
+    #[test]
+    fn test_resolve_already_resolved_tx() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id,
+                client: client_id,
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Resolve {
+                tx: tx_id,
+                client: client_id,
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Resolve {
+            tx: tx_id,
+            client: client_id,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "invalid deposit status, current status is Normal"
+        );
+    }
+
+    #[test]
+    fn test_chargeback_withdrawal() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: 1,
+                client: client_id,
+                amount: dec!(200.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Withdrawal {
+                tx: 2,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Chargeback {
+            tx: 2,
+            client: client_id,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "transaction 2 is withdrawal, operation not allowed"
+        );
+    }
+
+    #[test]
+    fn test_chargeback_non_disputed_tx() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Chargeback {
+            tx: tx_id,
+            client: client_id,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "invalid deposit status, current status is Normal"
+        );
+    }
+
+    #[test]
+    fn test_chargeback_by_non_owner() {
+        let mut engine = Engine::new();
+        let client_id_1 = 1;
+        let client_id_2 = 2;
+        let tx_id = 1;
+
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id,
+                client: client_id_1,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id,
+                client: client_id_1,
+            })
+            .unwrap();
+
+        let result = engine.process(TransactionRecord::Chargeback {
+            tx: tx_id,
+            client: client_id_2,
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "invalid request: client 2 is not owner of transaction 1"
+        );
+    }
+
+    #[test]
+    fn test_chargeback_on_locked_account() {
+        let mut engine = Engine::new();
+        let client_id = 1;
+        let tx_id_1 = 1;
+        let tx_id_2 = 2;
+
+        // Deposit two transactions
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id_1,
+                client: client_id,
+                amount: dec!(100.0),
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Deposit {
+                tx: tx_id_2,
+                client: client_id,
+                amount: dec!(50.0),
+            })
+            .unwrap();
+
+        // Dispute both transactions
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id_1,
+                client: client_id,
+            })
+            .unwrap();
+        engine
+            .process(TransactionRecord::Dispute {
+                tx: tx_id_2,
+                client: client_id,
+            })
+            .unwrap();
+
+        // Lock the account using the first transaction
+        engine
+            .process(TransactionRecord::Chargeback {
+                tx: tx_id_1,
+                client: client_id,
+            })
+            .unwrap();
+
+        // Chargeback the second transaction on the now-locked account
+        let result = engine.process(TransactionRecord::Chargeback {
+            tx: tx_id_2,
+            client: client_id,
+        });
+        assert!(result.is_ok());
+
+        // Verify the state
+        let client_data = engine.client_data.get(&client_id).unwrap();
+        assert!(client_data.is_locked);
+        assert_eq!(client_data.available, dec!(0));
+        assert_eq!(client_data.held, dec!(0));
+    }
+}
