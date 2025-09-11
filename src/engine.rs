@@ -24,6 +24,9 @@ fn forbidden_when_locked(client_data: &ClientData) -> Result<()> {
 }
 
 /// Engine stores client data and transaction records separately.
+/// The structure is not memory efficient enough. I don't have enough
+/// time to implement it, check readme file for more detail for my 
+/// idea for improvement.
 pub struct Engine {
     client_data: HashMap<ClientId, ClientData>,
     tx_records: HashMap<TxId, UserTxRecord>,
