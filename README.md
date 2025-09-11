@@ -6,6 +6,11 @@ This is a toy project to simulate a financial engine. It reads transactions from
 cargo run -- <input_file>.csv > accounts.csv
 ```
 
+# test files
+Files in `test_files` are used for testing during development. I assume the csv file always comes with right header and the deserializer is depending on that.
+- `testdata.csv` contains records with mix of valid and invalid data which convers the different cases can happen.
+- `empty.csv` contains no records.
+
 # Assumptions in the implementation
 - Same transaction id may exist. This assumption is made just to make the code robust. It introduces some extra memory usage in the code. Check ["Reduce the memory usage"](#Reduce-the-memory-usage) for more details.
 - If account is locked:
